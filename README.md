@@ -11,32 +11,56 @@ Fully offline: tidak butuh internet untuk menjalankannya, semua jalan di kompute
 Sebelum mulai, pastikan:
 
 - **Windows** (skrip `.bat` khusus Windows)
-- **Python 3.10 atau 3.11** sudah terinstall & masuk PATH.
-  - Download: https://www.python.org/downloads/
-  - Saat install **WAJIB centang "Add python.exe to PATH"**.
-  - Cek: buka CMD/PowerShell, ketik `python --version`.
+- **Git** (untuk clone repo) — download di https://git-scm.com/download/win, selama install biarkan pilihan *default*.
+- **Python 3.10 atau 3.11** — cek versi: buka **CMD**, ketik `python --version`.
+  - Belum ada / versi > 3.11? Install dulu (lihat langkah 2 di bawah).
 - File **base checkpoint** (`.safetensors` / `.ckpt` / `.pt` / `.pth` / `.gguf`)
 - File **LoRA** (`.safetensors` / `.pt` / `.pth`) — sudah didownload dari CivitAI/TensorArt dsb.
 
 ---
 
-## 2. Install
+## 2. Install (dari awal sampai jalan)
 
-1. Ekstrak folder tool ini ke mana saja (misal `D:\rektyaitools`).
-2. **Double-click `install.bat`** (atau jalankan dari terminal).
-   Prosesnya:
-   - Membuat virtual environment di folder `.venv`
-   - Install Gradio, PyTorch (versi **CPU**), safetensors, gguf, numpy
-   - Tunggu sampai muncul tulisan *"Installation complete! Run the app using run.bat"*
-3. **Opsional — kalau punya GPU NVIDIA** (biar merge lebih cepat):
-   Setelah `install.bat` selesai, buka CMD di folder ini lalu jalankan:
-   ```
-   .venv\Scripts\activate
-   pip install torch --index-url https://download.pytorch.org/whl/cu121
-   ```
-   Ganti `cu121` dengan versi CUDA yang cocok untuk GPU kamu — cek di
-   https://pytorch.org/get-started/locally/
-   (Kalau tidak punya GPU, **lewati langkah ini** — versi CPU sudah cukup.)
+### Langkah 0 — Clone repo
+Buka **CMD** atau **PowerShell**, masuk ke folder penyimpanan, lalu:
+```cmd
+git clone https://github.com/rekty/AI-TOOLS-MERGE-.git
+cd AI-TOOLS-MERGE-
+```
+Sekarang semua file tool ada di `D:\...\AI-TOOLS-MERGE-` (atau lokasi yang kamu pilih).
+
+### Langkah 1 — Install / cek Python 3.10 atau 3.11
+Buka **CMD**, ketik:
+```cmd
+python --version
+```
+- Jika muncul `Python 3.10.x` atau `Python 3.11.x` → lanjut ke Langkah 2.
+- Jika **"command not found" / "'python' is not recognized"** → belum terpasang.
+- Jika versi **lebih baru (3.12+)** → hapus dulu lewat *Add or remove programs*, lalu install versi 3.10/3.11.
+
+Cara install Python (pastikan masuk PATH):
+1. Buka https://www.python.org/downloads/
+2. Scroll ke bawah → klik link **"Python 3.11.x"** (atau 3.10.x) → download `Windows installer (64-bit)`.
+3. Jalankan installer → **centang "Add python.exe to PATH"** (penting!) → klik **"Install Now"**.
+4. Setelah selesai, buka **CMD baru** dan ketik `python --version` untuk konfirmasi.
+
+### Langkah 2 — Jalankan install.bat
+Di dalam folder `AI-TOOLS-MERGE-`, **double-click `install.bat`**.
+Prosesnya:
+1. Membuat virtual environment di folder `.venv`
+2. Install Gradio, PyTorch (versi **CPU**), safetensors, gguf, numpy
+3. Tunggu sampai muncul tulisan *"Installation complete! Run the app using run.bat"*
+
+> Tips: jangan tutup jendela CMD. Proses ini butuh koneksi internet (download paket).
+
+### Langkah 3 (opsional) — Pakai GPU NVIDIA
+Kalau ada GPU NVIDIA dan ingin merge lebih cepat, setelah `install.bat` selesai:
+```cmd
+.venv\Scripts\activate
+pip install torch --index-url https://download.pytorch.org/whl/cu121
+```
+Ganti `cu121` dengan versi CUDA yang cocok — cek di https://pytorch.org/get-started/locally/
+(Tanpa GPU: **lewati langkah ini** — versi CPU sudah cukup.)
 
 ---
 
