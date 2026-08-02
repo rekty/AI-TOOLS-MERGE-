@@ -209,6 +209,9 @@ tempCodeRunnerFile.py
 # PyPI configuration file
 .pypirc
 
+# Model files (too large for git)
+output/
+
 # Marimo
 marimo/_static/
 marimo/_lsp/

@@ -12,6 +12,7 @@ Run with:  python app.py
 from __future__ import annotations
 
 import os
+import re
 import traceback
 from datetime import datetime
 
@@ -20,11 +21,9 @@ import torch
 
 from lora_merge import (
     DTYPE_MAP,
+    LoraSpec,
     check_compatibility,
-    load_metadata,
-    load_state_dict,
-    merge_lora_file,
-    save_merged,
+    merge_all,
 )
 
 MAX_LORAS = 8
@@ -129,31 +128,56 @@ LAUNCH_CSS_KWARGS = {"css": CYBERPUNK_CSS} if _GRADIO_MAJOR >= 6 else {}
 # UI callbacks
 # --------------------------------------------------------------------------- #
 
-def on_lora_files_change(files):
-    """Show one slider/label pair per uploaded LoRA file, hide the rest."""
-    files = files or []
+def _file_path(f):
+    return f.name if hasattr(f, "name") else f
+
+
+def _split_paths(text):
+    if not text:
+        return []
+    return [p.strip().strip('"').strip("'") for p in re.split(r"[\n,;]+", text) if p.strip()]
+
+
+def _resolve_base(base_file, base_path):
+    if base_path and base_path.strip():
+        return base_path.strip().strip('"')
+    if base_file is not None:
+        return _file_path(base_file)
+    return None
+
+
+def _resolve_loras(lora_files, lora_paths):
+    paths = _split_paths(lora_paths)
+    if paths:
+        return paths
+    return [_file_path(f) for f in (lora_files or [])]
+
+
+def on_lora_files_change(files, path_text):
+    """Show one slider/label pair per LoRA file (upload or path text), hide the rest."""
+    total = _resolve_loras(files, path_text)
     updates = []
     for i in range(MAX_LORAS):
-        if i < len(files):
-            name = os.path.basename(files[i].name if hasattr(files[i], "name") else files[i])
+        if i < len(total):
+            name = os.path.basename(total[i])
             updates.append(gr.update(visible=True, label=f"Weight — {name}", value=1.0))
         else:
             updates.append(gr.update(visible=False))
     return updates
 
 
-def on_check_compatibility(base_file, lora_files):
-    if base_file is None:
+def on_check_compatibility(base_file, lora_files, base_path, lora_paths):
+    base = _resolve_base(base_file, base_path)
+    loras = _resolve_loras(lora_files, lora_paths)
+    if base is None:
         return "⚠️ Please load a base model first."
-    if not lora_files:
+    if not loras:
         return "⚠️ Please load at least one LoRA file."
 
-    base_path = base_file.name if hasattr(base_file, "name") else base_file
-    lines = [f"Base model: {os.path.basename(base_path)}", ""]
+    lines = [f"Base model: {os.path.basename(base)}", ""]
     try:
-        for lf in lora_files:
-            lora_path = lf.name if hasattr(lf, "name") else lf
-            report = check_compatibility(base_path, lora_path)
+        for lora_path in loras:
+            report = check_compatibility(base, lora_path)
             total = len(report.matched) + len(report.unmatched) + len(report.shape_mismatches)
             lines.append(f"— {report.lora_file} —")
             lines.append(f"  matched:          {len(report.matched)}/{total}")
@@ -187,67 +211,61 @@ def on_merge(
     device_label,
     output_dir,
     output_name,
+    base_path,
+    lora_paths,
     progress=gr.Progress(track_tqdm=False),
 ):
-    if base_file is None:
+    base = _resolve_base(base_file, base_path)
+    loras = _resolve_loras(lora_files, lora_paths)
+    if base is None:
         return "⚠️ Please load a base model first.", None
-    if not lora_files:
+    if not loras:
         return "⚠️ Please load at least one LoRA file.", None
 
-    base_path = base_file.name if hasattr(base_file, "name") else base_file
-    weights = [w1, w2, w3, w4, w5, w6, w7, w8][: len(lora_files)]
+    weights = [w1, w2, w3, w4, w5, w6, w7, w8][: len(loras)]
 
     device = "cuda" if (device_label == "cuda" and torch.cuda.is_available()) else "cpu"
     compute_dtype = {"fp32": torch.float32, "fp16": torch.float16, "bf16": torch.bfloat16}[compute_dtype_label]
     out_dtype = DTYPE_MAP[output_dtype_label]
 
-    log_lines = [f"Loading base model on {device}..."]
-    progress(0.05, desc="Loading base model")
-
-    try:
-        base_state = load_state_dict(base_path, device=device)
-        base_metadata = load_metadata(base_path)
-    except Exception as e:
-        return "❌ Failed to load base model:\n" + "".join(traceback.format_exception(e)), None
-
-    log_lines.append(f"Base model loaded: {len(base_state)} tensors.")
-    if base_metadata:
-        log_lines.append(f"Base model metadata header found ({len(base_metadata)} entries) — will be preserved in output.")
-
-    total_matched, total_unmatched, total_shape = 0, 0, 0
-    n = len(lora_files)
-    for idx, (lf, w) in enumerate(zip(lora_files, weights)):
-        lora_path = lf.name if hasattr(lf, "name") else lf
-        progress((idx + 1) / (n + 1), desc=f"Merging {os.path.basename(lora_path)}")
-        log_lines.append(f"\nMerging {os.path.basename(lora_path)} at weight {w}...")
-        try:
-            report = merge_lora_file(base_state, lora_path, weight=w, compute_dtype=compute_dtype)
-        except Exception as e:
-            return (
-                "\n".join(log_lines) + "\n❌ Error during merge:\n" + "".join(traceback.format_exception(e)),
-                None,
-            )
-        total_matched += len(report.matched)
-        total_unmatched += len(report.unmatched)
-        total_shape += len(report.shape_mismatches)
-        log_lines.append(
-            f"  matched {len(report.matched)}, unmatched {len(report.unmatched)}, "
-            f"shape mismatches {len(report.shape_mismatches)}"
-        )
-
     os.makedirs(output_dir, exist_ok=True)
-    name = output_name.strip() or f"krea2_turbo_merged_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+    name = output_name.strip() or f"merged_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
     if not name.endswith(".safetensors"):
         name += ".safetensors"
     output_path = os.path.join(output_dir, name)
 
-    progress(0.95, desc="Saving merged model")
-    log_lines.append(f"\nSaving merged model to {output_path} ...")
-    try:
-        save_merged(base_state, output_path, out_dtype, metadata=base_metadata)
-    except Exception as e:
-        return "\n".join(log_lines) + "\n❌ Error saving file:\n" + "".join(traceback.format_exception(e)), None
+    log_lines = [f"Device: {device}, compute precision: {compute_dtype_label}"]
+    specs = []
+    for lora_path, w in zip(loras, weights):
+        specs.append((lora_path, w))
+        log_lines.append(f"LoRA: {os.path.basename(lora_path)} @ {w}")
+    log_lines.append("")
 
+    def cb(msg):
+        log_lines.append(msg)
+        progress(0.05, desc="Merging...")
+
+    try:
+        spec_list = [LoraSpec(path=p, weight=float(w)) for p, w in specs]
+        reports = merge_all(
+            base,
+            spec_list,
+            output_path,
+            out_dtype=out_dtype,
+            compute_dtype=compute_dtype,
+            progress_cb=cb,
+        )
+    except Exception as e:
+        return "\n".join(log_lines) + "\n❌ Error during merge:\n" + "".join(traceback.format_exception(e)), None
+
+    total_matched = sum(len(r.matched) for r in reports)
+    total_unmatched = sum(len(r.unmatched) for r in reports)
+    total_shape = sum(len(r.shape_mismatches) for r in reports)
+    for r in reports:
+        log_lines.append(
+            f"{r.lora_file}: matched {len(r.matched)}, unmatched {len(r.unmatched)}, "
+            f"shape mismatches {len(r.shape_mismatches)}"
+        )
     log_lines.append("Done.")
     log_lines.append(f"\nTotals — matched: {total_matched}, unmatched: {total_unmatched}, shape mismatches: {total_shape}")
     if total_unmatched or total_shape:
@@ -260,10 +278,11 @@ def on_merge(
 # UI layout
 # --------------------------------------------------------------------------- #
 
-with gr.Blocks(title="Krea 2 Turbo LoRA Merger", **BLOCKS_CSS_KWARGS) as demo:
+with gr.Blocks(title="AI Checkpoint LoRA Merger", **BLOCKS_CSS_KWARGS) as demo:
     gr.Markdown(
-        "# Krea 2 Turbo LoRA Merger\n"
-        "Permanently bake one or more LoRAs into a base checkpoint. "
+        "# AI Checkpoint LoRA Merger\n"
+        "Permanently bake one or more LoRAs into a base checkpoint "
+        "(Krea 2 / Z-Image Turbo / Flux 1 & 2 / SDXL-Illustrious / SD 1.5 ...). "
         "Fully offline — nothing here calls the internet.",
         elem_id="main_title",
     )
@@ -271,11 +290,22 @@ with gr.Blocks(title="Krea 2 Turbo LoRA Merger", **BLOCKS_CSS_KWARGS) as demo:
     with gr.Row():
         with gr.Column(scale=1):
             gr.Markdown("### 1. Load files")
-            base_file = gr.File(label="Base model (.safetensors)", file_types=[".safetensors"])
+            base_file = gr.File(
+                label="Base model (upload)",
+                file_types=[".safetensors", ".ckpt", ".pt", ".pth", ".gguf"],
+            )
+            base_path = gr.Textbox(
+                label="…atau isi path lokal base model (rekomendasi utk file besar / upload gagal)",
+                placeholder=r"D:\models\checkpoint.safetensors",
+            )
             lora_files = gr.File(
-                label="LoRA file(s) (.safetensors)",
-                file_types=[".safetensors"],
+                label="LoRA file(s) (upload)",
+                file_types=[".safetensors", ".pt", ".pth", ".ckpt"],
                 file_count="multiple",
+            )
+            lora_paths = gr.Textbox(
+                label="…atau isi path lokal LoRA (pisah dengan newline/koma)",
+                placeholder="D:\\models\\lora1.safetensors\nD:\\models\\lora2.safetensors",
             )
 
             gr.Markdown("### 2. LoRA weights")
@@ -289,7 +319,12 @@ with gr.Blocks(title="Krea 2 Turbo LoRA Merger", **BLOCKS_CSS_KWARGS) as demo:
 
             lora_files.change(
                 fn=on_lora_files_change,
-                inputs=[lora_files],
+                inputs=[lora_files, lora_paths],
+                outputs=weight_sliders,
+            )
+            lora_paths.change(
+                fn=on_lora_files_change,
+                inputs=[lora_files, lora_paths],
                 outputs=weight_sliders,
             )
 
@@ -298,7 +333,7 @@ with gr.Blocks(title="Krea 2 Turbo LoRA Merger", **BLOCKS_CSS_KWARGS) as demo:
             output_dtype = gr.Radio(OUTPUT_DTYPES, value="keep original", label="Output precision")
             device_choice = gr.Radio(["cpu", "cuda"], value="cpu", label="Device (cuda requires a working GPU + CUDA torch build)")
             output_dir = gr.Textbox(label="Output folder", value="./output", placeholder="./output")
-            output_name = gr.Textbox(label="Output filename (without extension optional)", placeholder="krea2_turbo_merged")
+            output_name = gr.Textbox(label="Output filename (without extension optional)", placeholder="merged_model")
 
         with gr.Column(scale=1):
             gr.Markdown("### 4. Check & merge")
@@ -311,13 +346,13 @@ with gr.Blocks(title="Krea 2 Turbo LoRA Merger", **BLOCKS_CSS_KWARGS) as demo:
 
     check_btn.click(
         fn=on_check_compatibility,
-        inputs=[base_file, lora_files],
+        inputs=[base_file, lora_files, base_path, lora_paths],
         outputs=[compat_output],
     )
 
     merge_btn.click(
         fn=on_merge,
-        inputs=[base_file, lora_files, *weight_sliders, compute_dtype, output_dtype, device_choice, output_dir, output_name],
+        inputs=[base_file, lora_files, *weight_sliders, compute_dtype, output_dtype, device_choice, output_dir, output_name, base_path, lora_paths],
         outputs=[merge_log, merged_file],
     )
 
