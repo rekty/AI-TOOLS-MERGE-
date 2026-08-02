@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 import struct
 import warnings
@@ -852,6 +853,106 @@ def save_merged(
     # safetensors requires contiguous tensors
     base_state = {k: v.contiguous() for k, v in base_state.items()}
     save_file(base_state, output_path, metadata=metadata)
+
+
+# --------------------------------------------------------------------------- #
+# Checkpoint integrity check
+# --------------------------------------------------------------------------- #
+
+def validate_checkpoint(
+    path: str,
+    deep: bool = False,
+    progress_cb: Callable[[str], None] | None = None,
+) -> tuple[bool, str]:
+    """
+    Check a checkpoint file for structural integrity.
+
+    Quick check (header-only, fast even for 30 GB files):
+      - file opens as safetensors, header parses
+      - every declared tensor has valid data_offsets
+      - tensors are contiguous (no gaps) and fully cover the data section
+        (catches truncated uploads / corrupt merges)
+
+    Deep check: additionally reads every tensor fully.
+
+    Returns (is_ok, report_text).
+    """
+    size = os.path.getsize(path)
+    lines = [f"File: {path}", f"Size: {size / (1024 ** 2):.1f} MB", ""]
+
+    try:
+        with safe_open(path, framework="pt", device="cpu") as f:
+            keys = list(f.keys())
+    except Exception as e:  # noqa: BLE001
+        lines.append(f"❌ BROKEN — cannot open safetensors header:\n  {e}")
+        return False, "\n".join(lines)
+    lines.append(f"Header OK — tensor count: {len(keys)}")
+
+    try:
+        with open(path, "rb") as fh:
+            header_len = struct.unpack("<Q", fh.read(8))[0]
+            header = json.loads(fh.read(header_len).decode())
+    except Exception as e:  # noqa: BLE001
+        lines.append(f"❌ BROKEN — cannot parse header:\n  {e}")
+        return False, "\n".join(lines)
+    data_start = 8 + header_len
+
+    offsets = []
+    for k in keys:
+        try:
+            s, e = header[k]["data_offsets"]
+        except KeyError:
+            lines.append(f"❌ BROKEN — header has no entry for tensor '{k}'")
+            return False, "\n".join(lines)
+        if not (0 <= s <= e):
+            lines.append(f"❌ BROKEN — tensor '{k}' has invalid data_offsets {[s, e]}")
+            return False, "\n".join(lines)
+        offsets.append((s, e, k))
+    offsets.sort()
+
+    prev = 0
+    gaps = 0
+    for s, e, k in offsets:
+        if s != prev:
+            gaps += 1
+        prev = max(prev, e)
+    last_abs_end = data_start + prev
+
+    if last_abs_end != size:
+        lines.append(
+            f"❌ BROKEN — data coverage mismatch: tensors end at {last_abs_end} "
+            f"but file size is {size} (truncated or trailing data)"
+        )
+        return False, "\n".join(lines)
+    if gaps:
+        lines.append(f"⚠️ WARNING — {gaps} gap(s) in tensor data (some readers may reject this)")
+    else:
+        lines.append("Data section: contiguous, fully covers file ✅")
+
+    # dtype / shape summary
+    dtypes: dict[str, int] = {}
+    for k in keys:
+        d = header[k]["dtype"]
+        dtypes[d] = dtypes.get(d, 0) + 1
+    lines.append(f"Dtypes: {dtypes}")
+
+    if deep:
+        if progress_cb:
+            progress_cb("Deep check: reading all tensors...")
+        try:
+            with safe_open(path, framework="pt", device="cpu") as f:
+                for i, k in enumerate(keys):
+                    f.get_tensor(k)
+                    if progress_cb and i % 100 == 0:
+                        progress_cb(f"  read {i}/{len(keys)} tensors")
+        except Exception as e:  # noqa: BLE001
+            lines.append(f"❌ BROKEN — failed reading tensor data:\n  {e}")
+            return False, "\n".join(lines)
+        lines.append("Deep check: all tensors read successfully ✅")
+
+    lines.append("")
+    lines.append("✅ OK — checkpoint is valid")
+    return True, "\n".join(lines)
 
 
 # --------------------------------------------------------------------------- #

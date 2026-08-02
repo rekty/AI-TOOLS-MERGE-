@@ -9,7 +9,7 @@ if not exist ".venv\Scripts\activate.bat" (
 )
 
 call .venv\Scripts\activate.bat
-echo Starting Krea 2 Turbo LoRA Merger...
+echo Starting Rekty AI Tools Checkpoint LoRA Merger...
 python app.py
 
 pause

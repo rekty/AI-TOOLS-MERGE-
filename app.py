@@ -1,12 +1,9 @@
 """
-Krea 2 Turbo LoRA Merger
-------------------------
+Rekty AI Tools Checkpoint LoRA Merger
+-------------------------------------
 Standalone, offline Gradio app that permanently merges one or more LoRA
-files into a base diffusion model checkpoint (designed for Krea 2 Turbo,
-but works on any safetensors DiT/UNet checkpoint with compatible LoRA
-naming conventions).
-
-Run with:  python app.py
+files into a base diffusion model checkpoint (Krea 2, Z-Image Turbo, Flux,
+SDXL-Illustrious, SD 1.5, ...).
 """
 
 from __future__ import annotations
@@ -24,6 +21,7 @@ from lora_merge import (
     LoraSpec,
     check_compatibility,
     merge_all,
+    validate_checkpoint,
 )
 
 MAX_LORAS = 8
@@ -39,84 +37,129 @@ except Exception:
     _GRADIO_MAJOR = 0  # unknown -> assume older (pre-6.0) API as the safer default
 
 CYBERPUNK_CSS = """
-/* --- CYBERPUNK HUD STYLES --- */
+/* ========= REKTY AI TOOLS — NEON GLASS (safe fallback) ========= */
 :root {
-    --neon-blue: #00ffff;
-    --neon-glow: 0 0 8px #00ffff, 0 0 16px #00ffff;
-    --bg-black: #000000;
+    --neon: #00f0ff;
+    --glow: 0 0 10px #00f0ff, 0 0 22px rgba(0,240,255,0.45);
+    --dark: #060b18;
+    --panel: rgba(10, 18, 40, 0.58);
 }
-/* GLOBAL BACKGROUND */
+
 body, .gradio-container {
-    background: var(--bg-black) !important;
-    color: var(--neon-blue) !important;
-    font-family: 'Share Tech Mono', monospace !important;
+    background: var(--dark) !important;
+    color: #e0f8ff !important;
+    font-family: 'Share Tech Mono', 'Consolas', monospace !important;
 }
-/* MAIN TITLE */
+
+/* ---- title ---- */
 #main_title {
-    color: var(--neon-blue) !important;
-    text-shadow: var(--neon-glow);
-    text-align: center;
-    font-size: 3em !important;
-    border-bottom: 1px solid var(--neon-blue);
-    padding-bottom: 8px;
+    color: var(--neon) !important;
+    text-shadow: var(--glow);
+    text-align: center !important;
+    font-size: 2.2em !important;
+    font-weight: 900;
+    letter-spacing: 3px;
+    text-transform: uppercase;
+    padding: 12px 0 8px;
+    border-bottom: 1px solid rgba(0,240,255,0.3);
 }
-/* TEXTBOXES */
-textarea, input[type="text"], .gr-textbox, .gr-input {
-    background: var(--bg-black) !important;
-    border: 1px solid var(--neon-blue) !important;
-    color: var(--neon-blue) !important;
-    text-shadow: var(--neon-glow);
+
+/* ---- text & input fields ---- */
+textarea, input[type="text"], .gr-textbox textarea, .gr-input {
+    background: rgba(4, 8, 22, 0.85) !important;
+    border: 1px solid rgba(0,240,255,0.3) !important;
+    color: #d0f5ff !important;
+    border-radius: 10px !important;
     font-family: 'Share Tech Mono', monospace !important;
-    border-radius: 0 !important;
-    box-shadow: inset 0 0 12px #003333;
+    transition: border-color 0.2s, box-shadow 0.2s;
 }
-/* OUTPUT + INPUT TEXTAREAS */
-#danika_output textarea, #user_input textarea {
-    background: var(--bg-black) !important;
-    color: var(--neon-blue) !important;
-    border: 1px solid var(--neon-blue) !important;
-    text-shadow: var(--neon-glow);
-    font-size: 15px !important;
-    box-shadow: inset 0 0 20px #002222;
+textarea:focus, input[type="text"]:focus {
+    border-color: var(--neon) !important;
+    box-shadow: var(--glow) !important;
 }
-/* BUTTONS */
+
+/* ---- buttons ---- */
 button, .gr-button {
-    background: var(--bg-black) !important;
-    border: 1px solid var(--neon-blue) !important;
-    color: var(--neon-blue) !important;
-    text-shadow: var(--neon-glow);
-    border-radius: 0 !important;
-    transition: all 0.2s ease-in-out;
+    background: linear-gradient(135deg, rgba(0,240,255,0.1), rgba(168,85,247,0.1)) !important;
+    border: 1px solid rgba(0,240,255,0.4) !important;
+    color: #c0f4ff !important;
+    border-radius: 10px !important;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    transition: all 0.22s ease !important;
 }
 button:hover, .gr-button:hover {
-    background: var(--neon-blue) !important;
-    color: var(--bg-black) !important;
-    text-shadow: none !important;
-    box-shadow: 0 0 20px #00ffff;
+    background: linear-gradient(135deg, #00f0ff, #a855f7) !important;
+    color: #000 !important;
+    box-shadow: 0 0 24px rgba(0,240,255,0.55) !important;
 }
-/* ACCORDIONS & BOXES */
-.gr-accordion, .gr-box {
-    background: var(--bg-black) !important;
-    border: 1px solid var(--neon-blue) !important;
-    color: var(--neon-blue) !important;
-    text-shadow: var(--neon-glow);
-    border-radius: 0 !important;
+button[variant="primary"], .gr-button.primary, button.primary {
+    background: linear-gradient(135deg, #00f0ff, #a855f7, #ff2d95) !important;
+    color: #000 !important;
+    font-weight: 700;
+    border: none !important;
+    box-shadow: 0 0 20px rgba(0,240,255,0.35);
 }
-/* SLIDERS */
+button[variant="primary"]:hover, .gr-button.primary:hover {
+    box-shadow: 0 0 36px rgba(0,240,255,0.75) !important;
+    transform: translateY(-1px);
+}
+
+/* ---- slider ---- */
+input[type=range] {
+    -webkit-appearance: none;
+    height: 6px !important;
+    background: linear-gradient(90deg, #00f0ff, #a855f7, #ff2d95) !important;
+    border-radius: 6px !important;
+}
 input[type=range]::-webkit-slider-thumb {
-    background: var(--neon-blue) !important;
-    box-shadow: var(--neon-glow);
+    -webkit-appearance: none;
+    width: 18px; height: 18px;
+    background: #fff !important;
+    border: 2px solid var(--neon);
+    border-radius: 50% !important;
+    box-shadow: var(--glow);
+    cursor: pointer;
 }
-input[type=range]::-webkit-slider-runnable-track {
-    background: #003333 !important;
-    border: 1px solid var(--neon-blue);
-}
-/* LABELS */
-h3, label, .gr-checkbox label span {
-    color: var(--neon-blue) !important;
-    text-shadow: var(--neon-glow);
-    font-weight: 600;
+
+/* ---- section headings ---- */
+h3 {
+    color: var(--neon) !important;
+    border-left: 3px solid var(--neon);
+    padding-left: 10px;
+    text-shadow: 0 0 10px rgba(0,240,255,0.6);
     text-transform: uppercase;
+    letter-spacing: 1px;
+}
+
+/* ---- labels ---- */
+label, .gr-checkbox label span, .gr-radio label {
+    color: #9fdcff !important;
+    font-weight: 600 !important;
+}
+
+/* ---- checkboxes & radios ---- */
+input[type="checkbox"], input[type="radio"] { accent-color: var(--neon); }
+
+/* ---- author footer ---- */
+#author_footer {
+    position: fixed;
+    top: 8px; left: 12px;
+    z-index: 1000;
+    background: rgba(6,11,24,0.85);
+    padding: 4px 12px;
+    border: 1px solid #aaa;
+    border-radius: 6px;
+}
+#author_footer p {
+    margin: 0;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 1px;
+    background: linear-gradient(180deg, #fff 0%, #ddd 40%, #999 60%, #ccc 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
 }
 """
 
@@ -274,6 +317,19 @@ def on_merge(
     return "\n".join(log_lines), output_path
 
 
+def on_check_file(check_file, check_path, deep):
+    path = check_path.strip().strip('"') if check_path and check_path.strip() else None
+    if path is None and check_file is not None:
+        path = _file_path(check_file)
+    if path is None:
+        return "⚠️ Please load a file or type its path."
+    try:
+        ok, report = validate_checkpoint(path, deep=deep, progress_cb=lambda m: None)
+        return report
+    except Exception as e:
+        return "❌ Error checking file:\n" + "".join(traceback.format_exception(e))
+
+
 # --------------------------------------------------------------------------- #
 # UI layout
 # --------------------------------------------------------------------------- #
@@ -290,13 +346,18 @@ with gr.Blocks(title="AI Checkpoint LoRA Merger", **BLOCKS_CSS_KWARGS) as demo:
     with gr.Row():
         with gr.Column(scale=1):
             gr.Markdown("### 1. Load files")
+            gr.Markdown(
+                "**Cara isi path (bukan upload):** buka Windows Explorer → klik kanan file → "
+                "**\"Copy as path\"** → paste di kolom di bawah → hapus tanda kutip `\"` di awal/akhir. "
+                "Contoh: `D:\\models\\checkpoint.safetensors`"
+            )
             base_file = gr.File(
                 label="Base model (upload)",
                 file_types=[".safetensors", ".ckpt", ".pt", ".pth", ".gguf"],
             )
             base_path = gr.Textbox(
-                label="…atau isi path lokal base model (rekomendasi utk file besar / upload gagal)",
-                placeholder=r"D:\models\checkpoint.safetensors",
+                label="…atau tempel path base model di sini (Cara: klik kanan file → Copy as path → paste/tempel di kolom bawah)",
+                placeholder=r'D:\models\checkpoint.safetensors',
             )
             lora_files = gr.File(
                 label="LoRA file(s) (upload)",
@@ -304,7 +365,7 @@ with gr.Blocks(title="AI Checkpoint LoRA Merger", **BLOCKS_CSS_KWARGS) as demo:
                 file_count="multiple",
             )
             lora_paths = gr.Textbox(
-                label="…atau isi path lokal LoRA (pisah dengan newline/koma)",
+                label="…atau tempel path LoRA di kolom bawah (Cara: klik kanan file → Copy as path → paste/tempel). Lebih dari 1 = pisah dengan enter",
                 placeholder="D:\\models\\lora1.safetensors\nD:\\models\\lora2.safetensors",
             )
 
@@ -344,6 +405,16 @@ with gr.Blocks(title="AI Checkpoint LoRA Merger", **BLOCKS_CSS_KWARGS) as demo:
             merge_log = gr.Textbox(label="Merge log", lines=16, interactive=False)
             merged_file = gr.File(label="Merged model output", interactive=False)
 
+            gr.Markdown("### 5. Tools — check output file")
+            check_file = gr.File(label="Checkpoint file (upload)", file_types=[".safetensors", ".ckpt", ".pt", ".pth", ".gguf"])
+            check_path = gr.Textbox(
+                label="…atau tempel path file di kolom bawah (klik kanan → Copy as path → paste/tempel)",
+                placeholder=r"D:\models\file.safetensors",
+            )
+            deep_check = gr.Checkbox(label="Deep check (baca semua tensor — lambat utk file besar)", value=False)
+            file_check_btn = gr.Button("Check integrity (broken or not)")
+            file_check_output = gr.Textbox(label="Check report", lines=12, interactive=False)
+
     check_btn.click(
         fn=on_check_compatibility,
         inputs=[base_file, lora_files, base_path, lora_paths],
@@ -355,6 +426,14 @@ with gr.Blocks(title="AI Checkpoint LoRA Merger", **BLOCKS_CSS_KWARGS) as demo:
         inputs=[base_file, lora_files, *weight_sliders, compute_dtype, output_dtype, device_choice, output_dir, output_name, base_path, lora_paths],
         outputs=[merge_log, merged_file],
     )
+
+    file_check_btn.click(
+        fn=on_check_file,
+        inputs=[check_file, check_path, deep_check],
+        outputs=[file_check_output],
+    )
+
+    gr.Markdown("Author: Raxephion · rekty anjany", elem_id="author_footer")
 
 if __name__ == "__main__":
     demo.launch(inbrowser=True, **LAUNCH_CSS_KWARGS)

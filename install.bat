@@ -2,7 +2,7 @@
 setlocal
 
 echo ============================================
-echo  Krea 2 Turbo LoRA Merger - Installer
+echo  Rekty AI Tools Checkpoint LoRA Merger - Installer
 echo ============================================
 echo.
 
@@ -57,3 +57,4 @@ echo  Installation complete!
 echo  Run the app using run.bat
 echo ============================================
 pause
+
